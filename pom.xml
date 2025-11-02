@@ -23,6 +23,9 @@
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <sonar.host.url>http://localhost:9100</sonar.host.url>
+        <sonar.projectKey>naveenvivek_SpringBootAppSonarAI</sonar.projectKey>
+        <sonar.token>squ_549d358adf050a6ff964616ab4f232812784c264</sonar.token>
     </properties>
 
     <dependencies>
@@ -76,6 +79,11 @@
                         </exclude>
                     </excludes>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.sonarsource.scanner.maven</groupId>
+                <artifactId>sonar-maven-plugin</artifactId>
+                <version>4.0.0.4121</version>
             </plugin>
         </plugins>
     </build>
