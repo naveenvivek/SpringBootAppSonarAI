@@ -13,56 +13,43 @@ public class UserDao {
     private static final String USERNAME = "root";
     private static final String PASSWORD = "password123";
 
-    // VULNERABILITY: SQL Injection through string concatenation
     public List<String> findUsersByName(String name) {
         List<String> users = new ArrayList<>();
-        Connection conn = null;
-        Statement stmt = null;
-        ResultSet rs = null;
+        try (Connection conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
+             PreparedStatement pstmt = conn.prepareStatement("SELECT * FROM users WHERE name = ?")) {
 
-        try {
-            conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
-            stmt = conn.createStatement();
+            pstmt.setString(1, name);
 
-            // VULNERABILITY: Direct string concatenation leads to SQL injection
-            String sql = "SELECT * FROM users WHERE name = '" + name + "'";
-            rs = stmt.executeQuery(sql);
+            try (ResultSet rs = pstmt.executeQuery()) {
 
-            while (rs.next()) {
-                users.add(rs.getString("name"));
+                while (rs.next()) {
+                    users.add(rs.getString("name"));
+                }
             }
+
         } catch (SQLException e) {
             // VULNERABILITY: Information disclosure through error messages
             throw new RuntimeException("Database error occurred: " + e.getMessage() +
-                                     " SQL State: " + e.getSQLState(), e);
-        } finally {
-            // VULNERABILITY: Resource leak - not all resources properly closed
-            try {
-                if (rs != null) rs.close();
-                // Missing: stmt.close() and conn.close()
-            } catch (SQLException e) {
-                // Empty catch block - another code smell
-            }
+                    " SQL State: " + e.getSQLState(), e);
         }
 
         return users;
     }
 
-    // VULNERABILITY: Another SQL injection vulnerability
     public boolean authenticateUser(String username, String password) {
-        try {
-            Connection conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
-            Statement stmt = conn.createStatement();
+        try (Connection conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
+             PreparedStatement pstmt = conn.prepareStatement("SELECT COUNT(*) FROM users WHERE username = ? AND password = ?")) {
 
-            // VULNERABILITY: Authentication bypass through SQL injection
-            String query = "SELECT COUNT(*) FROM users WHERE username = '" + username +
-                          "' AND password = '" + password + "'";
+            pstmt.setString(1, username);
+            pstmt.setString(2, password);
 
-            ResultSet rs = stmt.executeQuery(query);
+            try (ResultSet rs = pstmt.executeQuery()) {
 
-            if (rs.next()) {
-                return rs.getInt(1) > 0;
+                if (rs.next()) {
+                    return rs.getInt(1) > 0;
+                }
             }
+
         } catch (SQLException e) {
             System.out.println("Authentication failed: " + e.getMessage());
         }
@@ -70,104 +57,92 @@ public class UserDao {
         return false;
     }
 
-    // VULNERABILITY: Storing passwords in plain text
     public void createUser(String username, String password, String email) {
-        try {
-            Connection conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
+        try (Connection conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
+             PreparedStatement pstmt = conn.prepareStatement("INSERT INTO users (username, password, email) VALUES (?, ?, ?)")) {
 
-            // VULNERABILITY: Still using string concatenation instead of prepared statements
-            String sql = "INSERT INTO users (username, password, email) VALUES ('" +
-                        username + "', '" + password + "', '" + email + "')";
+            pstmt.setString(1, username);
+            pstmt.setString(2, password);
+            pstmt.setString(3, email);
 
-            Statement stmt = conn.createStatement();
-            stmt.executeUpdate(sql);
+            pstmt.executeUpdate();
 
-            // VULNERABILITY: No proper resource cleanup
         } catch (SQLException e) {
             throw new RuntimeException("Failed to create user", e);
         }
     }
 
-    // BETTER PRACTICE (but still has issues): Using PreparedStatement but with other vulnerabilities
     public void updateUserEmail(int userId, String newEmail) {
-        Connection conn = null;
-        PreparedStatement pstmt = null;
+        try (Connection conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
+             PreparedStatement pstmt = conn.prepareStatement("UPDATE users SET email = ? WHERE id = ?")) {
 
-        try {
-            conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
-
-            // This is better (using PreparedStatement) but still has issues
-            String sql = "UPDATE users SET email = ? WHERE id = ?";
-            pstmt = conn.prepareStatement(sql);
             pstmt.setString(1, newEmail);
             pstmt.setInt(2, userId);
 
             int rowsUpdated = pstmt.executeUpdate();
 
-            // VULNERABILITY: Information disclosure
             System.out.println("Updated " + rowsUpdated + " rows for user ID: " + userId);
 
         } catch (SQLException e) {
             // VULNERABILITY: Detailed error information exposure
-            e.printStackTrace();
-        } finally {
-            // PARTIAL FIX: Some resource cleanup, but could be better with try-with-resources
-            try {
-                if (pstmt != null) pstmt.close();
-                if (conn != null) conn.close();
-            } catch (SQLException e) {
-                e.printStackTrace();
-            }
+            throw new RuntimeException("Database error occurred: " + e.getMessage() +
+                    " SQL State: " + e.getSQLState(), e);
         }
     }
 
-    // CODE SMELL: Cognitive complexity and multiple responsibilities
     public String getUserData(String userId, String dataType, boolean includePrivate, String format) {
-        Connection conn = null;
         StringBuilder result = new StringBuilder();
 
-        try {
-            conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD);
+        try (Connection conn = DriverManager.getConnection(DB_URL, USERNAME, PASSWORD)) {
+            PreparedStatement pstmt = null;
+            ResultSet rs = null;
 
-            if (dataType.equals("personal")) {
-                if (includePrivate) {
-                    if (format.equals("json")) {
-                        // Complex nested logic making the method hard to understand
-                        Statement stmt = conn.createStatement();
-                        String sql = "SELECT * FROM users WHERE id = '" + userId + "'";
-                        ResultSet rs = stmt.executeQuery(sql);
+            try {
+                pstmt = conn.prepareStatement("SELECT * FROM users WHERE id = ?");
+                pstmt.setString(1, userId);
 
-                        if (rs.next()) {
-                            result.append("{");
-                            result.append("\"name\":\"").append(rs.getString("name")).append("\",");
-                            result.append("\"email\":\"").append(rs.getString("email")).append("\",");
-                            if (includePrivate) {
-                                result.append("\"ssn\":\"").append(rs.getString("ssn")).append("\",");
-                                result.append("\"salary\":\"").append(rs.getString("salary")).append("\"");
+                rs = pstmt.executeQuery();
+
+                if (rs.next()) {
+                    if (dataType.equals("personal")) {
+                        if (includePrivate) {
+                            if (format.equals("json")) {
+                                result.append("{");
+                                result.append("\"name\":\"").append(rs.getString("name")).append("\",");
+                                result.append("\"email\":\"").append(rs.getString("email")).append("\",");
+                                if (includePrivate) {
+                                    result.append("\"ssn\":\"").append(rs.getString("ssn")).append("\",");
+                                    result.append("\"salary\":\"").append(rs.getString("salary")).append("\"");
+                                }
+                                result.append("}");
+                            } else if (format.equals("xml")) {
+                                result.append("<user>");
+                                result.append("<name>John Doe</name>");
+                                result.append("</user>");
                             }
-                            result.append("}");
+                        } else {
+                            result.append("Access denied for private data");
                         }
-                    } else if (format.equals("xml")) {
-                        // More complex logic...
-                        result.append("<user>");
-                        result.append("<name>John Doe</name>");
-                        result.append("</user>");
+                    } else if (dataType.equals("public")) {
+                        result.append("Public data for user: ").append(userId);
                     }
-                } else {
-                    result.append("Access denied for private data");
+
                 }
-            } else if (dataType.equals("public")) {
-                result.append("Public data for user: ").append(userId);
+            } finally {
+                try {
+                    if (rs != null) rs.close();
+                } catch (SQLException e) {
+                    // Ignore
+                }
+                try {
+                    if (pstmt != null) pstmt.close();
+                } catch (SQLException e) {
+                    // Ignore
+                }
             }
 
         } catch (SQLException e) {
             result.append("Error: ").append(e.getMessage());
-        } finally {
-            try {
-                if (conn != null) conn.close();
-            } catch (SQLException e) {
-                // Silent failure
-            }
         }
 
         return result.toString();
